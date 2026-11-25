@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>English Adventure</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== מסך הבית ===== -->
+<section id="home" class="screen active">
+  <header class="home-head">
+    <div>
+      <h1 dir="ltr">English Adventure</h1>
+      <p class="sub">20 שיעורים · דמות שמלמדת · משחק עם מיקרופון · נקודות על דיבור באנגלית בלבד</p>
+    </div>
+    <div class="home-actions">
+      <button class="btn ghost" id="btnMicTest">🎤 בדיקת מיקרופון</button>
+      <button class="btn ghost" id="btnSettings">⚙️ הגדרות</button>
+    </div>
+  </header>
+  <div id="totals" class="totals"></div>
+  <div id="lessonGrid" class="lesson-grid"></div>
+  <div id="voiceWarn" class="voice-warn hidden">⚠️ בדפדפן הזה אין קול נשי באנגלית, ולכן הדמות תדבר בקול אחר. כדאי לפתוח את האפליקציה ב-Chrome או ב-Edge.</div>
+  <p class="foot">מומלץ לפתוח בדפדפן Chrome עם חיבור לאינטרנט. מקשים בזמן שיעור: רווח = תשובה נכונה ידנית · N = דלגי · P = השהיה · H = סימון שנשמעה עברית בדקה הזו · U = ביטול הסימון · Esc = יציאה</p>
+</section>
+
+<!-- ===== מסך השיעור ===== -->
+<section id="lesson" class="screen">
+  <div class="scene-bg hidden" id="sceneBg">
+    <div class="scene-inner"><div class="scene-zoom">
+      <img id="sceneImg" alt="">
+      <div class="scene-glow"></div>
+      <div class="waves scene-waves"><i></i><i></i><i></i></div>
+      <div class="char-name scene-name" id="sceneName"></div>
+    </div></div>
+  </div>
+  <div class="topbar">
+    <button class="btn small ghost" id="btnExit">✖ יציאה</button>
+    <div class="lesson-title" id="lessonTitle"></div>
+    <div class="topbar-ctrl">
+      <button class="btn small ghost" id="btnPause">⏸ השהיה</button>
+      <button class="btn small ghost" id="btnSkip">⏭ דלגי</button>
+    </div>
+  </div>
+
+  <div class="hud">
+    <div id="playerChips" class="chips"></div>
+    <div id="englishMeter" class="english-meter hidden">
+      <span class="flag">🗣️</span>
+      <div class="em-body">
+        <div class="em-top"><span class="em-label" dir="ltr">English only!</span><span class="em-points"><b id="emPoints">0</b> נק'</span></div>
+        <div class="minute-bar" title="הדקה הנוכחית"><div id="minuteBar"></div></div>
+        <div id="minuteState" class="minute-state">⚪ מחכה לשמוע אנגלית…</div>
+      </div>
+      <div class="micbar" title="עוצמת המיקרופון"><div id="micLevel"></div></div>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="char-wrap">
+      <div class="char-glow"></div>
+      <img id="charImg" class="char" alt="">
+      <div class="waves"><i></i><i></i><i></i></div>
+      <div class="char-name" id="charName"></div>
+    </div>
+    <div class="center">
+      <div class="bubble" id="bubble">
+        <div class="b-en" id="bEn" dir="ltr"></div>
+        <div class="b-he" id="bHe"></div>
+      </div>
+      <div id="card" class="card hidden"></div>
+      <div id="options" class="options"></div>
+    </div>
+  </div>
+
+  <div class="listenbar" id="listenbar">
+    <div class="lb-icon">🎤</div>
+    <div class="lb-text" id="lbText"></div>
+    <div class="lb-heard" id="lbHeard" dir="ltr"></div>
+    <div class="lb-timer"><div id="lbTimer"></div></div>
+  </div>
+
+  <div id="pop" class="pop"></div>
+  <div id="pausedOverlay" class="overlay hidden"><div class="ov-box"><h2>⏸ מושהה</h2><button class="btn" id="btnResume">▶ המשך</button></div></div>
+  <div id="endOverlay" class="overlay hidden"><div class="ov-box" id="endBox"></div></div>
+</section>
+
+<!-- ===== הגדרות ===== -->
+<div id="settingsModal" class="overlay hidden">
+  <div class="ov-box wide">
+    <h2>⚙️ הגדרות</h2>
+    <div class="form">
+      <label>שמות הבנות (באותיות אנגליות, כדי שהדמות תגיד אותם נכון)
+        <div class="names">
+          <input id="pn0" dir="ltr" placeholder="Noa"><input id="pn1" dir="ltr" placeholder="Maya">
+          <input id="pn2" dir="ltr" placeholder=""><input id="pn3" dir="ltr" placeholder="">
+        </div>
+      </label>
+      <label>שם הדמות <input id="charNameInput" dir="ltr" placeholder="Tori"></label>
+      <label>תמונת הדמות
+        <div class="row"><input type="file" id="charFile" accept="image/*"><button class="btn small ghost" id="btnCharReset">החזרה לברירת מחדל</button></div>
+        <small>אפשר גם לשמור קובץ בשם <b dir="ltr">character.png</b> בתיקייה <b dir="ltr">images</b>.</small>
+      </label>
+      <label>קול הדמות באנגלית (מוצגים רק קולות נשיים)
+        <div class="row"><select id="voiceSelect" style="flex:1"></select><button class="btn small" id="btnVoiceTest" type="button">🔊 בדיקת קול</button></div>
+        <span id="voiceInfo" style="font-weight:400"></span>
+        <small>ב-Chrome הקול הוא "Google US English". אם תרצי קול טבעי יותר, אפשר להוסיף ב-Windows קולות נשיים: הגדרות ← זמן ושפה ← דיבור ← הוספת קולות (למשל Jenny או Aria).</small>
+      </label>
+      <label>מהירות דיבור <input type="range" id="rateInput" min="0.6" max="1.2" step="0.05"> <span id="rateVal"></span></label>
+      <label class="check"><input type="checkbox" id="speakHe"> הדמות גם מקריאה את התרגום בעברית (רק אם יש במחשב קול נשי בעברית, כמו Hila)</label>
+      <label>רגישות זיהוי "לא אנגלית" <input type="range" id="sensInput" min="1" max="10" step="1"> <span id="sensVal"></span>
+        <small>גבוה = מעניש יותר מהר על דיבור לא באנגלית. נמוך = סלחני יותר (מתאים לחדר רועש).</small>
+      </label>
+      <label class="check"><input type="checkbox" id="guardInTeach"> לספור דקות של אנגלית לאורך כל השיעור (כשלא מסומן — רק בזמן המשחק)</label>
+      <div class="row">
+        <button class="btn" id="btnSaveSettings">שמירה</button>
+        <button class="btn ghost" id="btnCloseSettings">ביטול</button>
+        <button class="btn danger small" id="btnReset">איפוס כל ההתקדמות</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== בדיקת מיקרופון ===== -->
+<div id="micModal" class="overlay hidden">
+  <div class="ov-box wide">
+    <h2>🎤 בדיקת מיקרופון</h2>
+    <p>דברו באנגלית ואחר כך בעברית, ותראו מה המחשב מזהה. כך אפשר לכוון את הרגישות בהגדרות.</p>
+    <div class="micbar big"><div id="mtLevel"></div><div id="mtThresh" class="thresh"></div></div>
+    <div class="mt-heard" id="mtHeard" dir="ltr">…</div>
+    <div class="mt-verdict" id="mtVerdict"></div>
+    <button class="btn" id="btnCloseMic">סגירה</button>
+  </div>
+</div>
+
+<script src="lessons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
