@@ -61,6 +61,13 @@ button{font-family:inherit}
 .minute-state.good{color:var(--green)}
 .minute-state.bad{color:var(--red)}
 .english-meter.alert{animation:shake .5s;background:#ffe1e1}
+.team-score{display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#ffd23f,#ffb020);color:#3a2a00;border-radius:18px;padding:8px 18px;box-shadow:var(--shadow);font-weight:800}
+.team-score .ts-label{font-size:17px}
+.team-score b{font-size:34px;min-width:44px;text-align:center}
+.team-score.bump{animation:pulse .5s}
+.sr-status{background:rgba(255,255,255,.92);border-radius:999px;padding:6px 14px;font-size:15px;font-weight:600;color:var(--muted)}
+.sr-status.ok{color:var(--green)}
+.sr-status.bad{color:#fff;background:var(--red)}
 .micbar{width:110px;height:12px;border-radius:6px;background:#e9e6f5;overflow:hidden;position:relative}
 .micbar div{height:100%;width:0;background:linear-gradient(90deg,var(--green),var(--yellow),var(--red));transition:width .08s}
 .micbar.big{width:100%;height:26px;border-radius:13px;margin:14px 0}

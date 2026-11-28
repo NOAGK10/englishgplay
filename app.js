@@ -151,14 +151,16 @@ const Mic = {
 const Ear = {
   rec: null, supported: false, wanted: false, running: false, blocked: false,
   listeners: new Set(), finalHandlers: new Set(), ignoreUntil: 0,
+  lastError: '', lastResult: 0, startedAt: 0, netFails: 0,
   init() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return false;
     if (this.rec) return true;
     const r = new SR();
     r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
-    r.onstart = () => { this.running = true; };
+    r.onstart = () => { this.running = true; this.startedAt = Date.now(); };
     r.onresult = (e) => {
+      this.lastResult = Date.now(); this.lastError = ''; this.netFails = 0;
       if (Date.now() < this.ignoreUntil) return;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
@@ -168,21 +170,39 @@ const Ear = {
       }
     };
     r.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      this.lastError = e.error;
+      if (e.error === 'network') this.netFails++;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.blocked = true; this.wanted = false; }
     };
-    r.onend = () => { this.running = false; if (this.wanted) setTimeout(() => this._start(), 200); };
+    r.onend = () => {
+      this.running = false;
+      // הפעלה מחדש מהירה, כדי לא לפספס מילים. אם יש בעיית רשת — מחכים קצת יותר.
+      if (this.wanted) setTimeout(() => this._start(), this.lastError === 'network' ? 1500 : 30);
+    };
     this.rec = r; this.supported = true;
     return true;
   },
   _start() { if (!this.rec || this.running || !this.wanted) return; try { this.rec.start(); } catch (e) {} },
   on() { this.wanted = true; this._start(); },
   off() { this.wanted = false; if (this.rec) try { this.rec.abort(); } catch (e) {} },
+  // אם הזיהוי "נתקע" (יש קול בחדר ואין תוצאות זמן רב) — מתחילים אותו מחדש
+  kick() { if (this.rec && this.running) try { this.rec.abort(); } catch (e) {} },
+  status() {
+    if (!this.supported) return { cls: 'bad', text: '❌ הדפדפן לא תומך בזיהוי דיבור — פתחי ב-Chrome' };
+    if (this.blocked) return { cls: 'bad', text: '❌ אין הרשאה למיקרופון' };
+    if (this.lastError === 'network' && this.netFails >= 2) return { cls: 'bad', text: '❌ אין חיבור לזיהוי הדיבור של Google (אולי הסינון חוסם)' };
+    if (this.lastError === 'audio-capture') return { cls: 'bad', text: '❌ לא נמצא מיקרופון' };
+    if (!this.wanted) return { cls: '', text: '🎤 המיקרופון כבוי' };
+    if (Date.now() - this.lastResult < 4000) return { cls: 'ok', text: '🟢 שומעת אתכן' };
+    return { cls: 'ok', text: '🎤 מקשיבה…' };
+  },
 };
 
 /* ================= התאמת מילים ================= */
 const ALIASES = {
   sea: ['see', 'c'], sun: ['son'], buy: ['by', 'bye'], sell: ['cell'], hour: ['our'], eyes: ['ice', "i's", 'ayes'],
-  ears: ['years'], nose: ['knows', "no's"], tree: ['three'], read: ['red', 'reed'], break: ['brake'], new: ['knew'],
+  ears: ['years'], nose: ['knows', "no's"], tree: ['three'], three: ['tree', 'free', 'tri'], read: ['red', 'reed'], break: ['brake'], new: ['knew'],
   flower: ['flour'], plane: ['plain'], aunt: ['ant', "aren't"], rice: ['rise'], bored: ['board'], pay: ['pei'],
   week: ['weak'], 'ice cream': ['icecream', 'i scream'], pajamas: ['pyjamas'], hi: ['high'], hair: ['hare'],
   draw: ['drew', 'drawl'], wash: ['wish'], sad: ['set'], vet: ['bet', 'vat'], sing: ['sang', 'seeing'],
@@ -201,10 +221,22 @@ function lev(a, b) {
   }
   return prev[n];
 }
+// "שלד צלילי" — מקל על מבטא ישראלי (th→d, w→v, c→k וכו'). האות הראשונה נשמרת.
+function phon(s) {
+  s = s.replace(/s$/, '').replace(/th/g, 'd').replace(/ph/g, 'f').replace(/ck/g, 'k').replace(/c(?=[eiy])/g, 's')
+    .replace(/c/g, 'k').replace(/q/g, 'k').replace(/z/g, 's').replace(/w/g, 'v').replace(/x/g, 'ks')
+    .replace(/gh/g, '').replace(/(.)\1+/g, '$1');
+  return s[0] + s.slice(1).replace(/[aeiouyh]/g, '');
+}
 function tokenOk(tok, w) {
   if (tok === w || tok === w + 's' || tok + 's' === w || tok === w + 'es') return true;
+  if (w.length >= 4 && lev(tok, w) <= 1 && tok[0] === w[0]) return true;
   if (w.length >= 5 && lev(tok, w) <= 1) return true;
-  if (w.length >= 8 && lev(tok, w) <= 2) return true;
+  if (w.length >= 7 && lev(tok, w) <= 2) return true;
+  if (w.length >= 5 && tok.length >= 3) {
+    const a = phon(tok), b = phon(w);
+    if (b.length >= 2 && (a === b || (b.length >= 4 && lev(a, b) <= 1))) return true;
+  }
   return false;
 }
 function heard(alts, target) {
@@ -225,7 +257,8 @@ function heard(alts, target) {
 
 /* ================= שומר "רק אנגלית" ================= */
 // מילים בעברית שהמזהה האנגלי נוטה "לשמוע" כשמדברים עברית
-const HEBREWISH = new Set(['ken', 'sababa', 'yalla', 'yallah', 'beseder', 'toda', 'todah', 'achla', 'walla', 'wallah', 'stam', 'ima', 'abba', 'eize', 'ma', 'lama', 'ani', 'ata', 'at', 'ze', 'zot', 'nu', 'shalom', 'bevakasha', 'mami', 'motek', 'achi', 'ahi', 'kapara', 'yofi', 'betach', 'nachon', 'lo', 'eich', 'efo']);
+// (מילים שהן גם מילים באנגלית, כמו at / lo / ma, הוצאו — הן גרמו לטעויות)
+const HEBREWISH = new Set(['sababa', 'yalla', 'yallah', 'beseder', 'toda', 'todah', 'achla', 'walla', 'wallah', 'stam', 'eize', 'eizeh', 'lama', 'ata', 'zot', 'bevakasha', 'motek', 'achi', 'kapara', 'yofi', 'betach', 'nachon', 'eich', 'efo', 'eifo', 'naim', 'shtok', 'tishtok', 'tishtki', 'ein', 'yesh', 'kama']);
 // כל דקה שבה נשמעה אנגלית ולא נשמעה עברית = 2 נקודות לקבוצה.
 // דקה שבה נשמעה עברית (או שלא דיברו בכלל) = 0 נקודות. אין הורדת נקודות.
 const MINUTE_MS = 60000;
@@ -233,7 +266,7 @@ const MINUTE_POINTS = 2;
 const Guard = {
   active: false, finals: [], speechStart: 0, lastVoice: 0, voiced: 0, lastTick: 0,
   cb: {}, cur: null, session: 0,
-  newMinute() { return { english: false, hebrew: false, elapsed: 0 }; },
+  newMinute() { return { english: false, hebrew: false, elapsed: 0, strikes: 0 }; },
   start(cb) {
     this.cb = cb || {}; this.session++;
     this.active = true; this.speechStart = 0; this.voiced = 0; this.finals = [];
@@ -259,8 +292,9 @@ const Guard = {
   handleFinal(text, conf) {
     const words = norm(text).split(' ').filter(Boolean);
     if (!words.length) return;
-    const hebrewish = words.filter((w) => HEBREWISH.has(w)).length / words.length >= 0.4;
-    const english = !hebrewish && (conf === 0 || conf >= 0.5);
+    const heb = words.filter((w) => HEBREWISH.has(w)).length;
+    const hebrewish = heb > 0 && heb / words.length >= 0.5;
+    const english = !hebrewish && (conf === 0 || conf >= 0.3);
     this.finals.push({ t: Date.now(), english });
     if (!this.active) return;
     if (english) this.markEnglish(this.cur);
@@ -285,7 +319,7 @@ const Guard = {
     } else if (this.speechStart && now - this.lastVoice > 700) {
       const seg = { start: this.speechStart, end: this.lastVoice, voiced: this.voiced, rec: this.segRec };
       this.speechStart = 0; this.voiced = 0;
-      if (seg.voiced >= 700) setTimeout(() => this.judge(seg), 2200);
+      if (seg.voiced >= 1200) setTimeout(() => this.judge(seg), 2500);
     }
     return lvl;
   },
@@ -300,8 +334,17 @@ const Guard = {
   },
   judge(seg) {
     if (!this.active) return;
-    const rel = this.finals.filter((f) => f.t >= seg.start - 300 && f.t <= seg.end + 2200);
-    if (!rel.some((f) => f.english)) this.markHebrew(seg.rec || this.cur);
+    // אם שירות הזיהוי לא עובד — לא מענישים (אי אפשר לדעת מה נאמר)
+    if (Ear.lastError === 'network' || !Ear.running && Date.now() - Ear.lastResult > 15000) return;
+    const rel = this.finals.filter((f) => f.t >= seg.start - 500 && f.t <= seg.end + 2500);
+    if (rel.some((f) => f.english)) return;
+    // דיבור ארוך שלא זוהה כאנגלית = "חשד". רק כמה חשדות באותה דקה נחשבים עברית
+    // (רעש, צחוק או הזזת כיסא לא יפסלו דקה שלמה)
+    const rec = seg.rec || this.cur;
+    rec.strikes = (rec.strikes || 0) + 1;
+    const sens = Number(state.settings.sensitivity) || 5;
+    const need = sens >= 8 ? 1 : sens >= 4 ? 2 : 3;
+    if (rec.strikes >= need) this.markHebrew(rec);
   },
 };
 
@@ -341,14 +384,14 @@ function listenFor(tok, target, ms, label, { onHalf } = {}) {
     const t0 = Date.now(); let pausedFor = 0; let pauseStart = 0; let half = false;
     const fn = (alts, isFinal) => {
       $('lbHeard').textContent = alts[0];
-      if (heard(alts, target)) finish(true);
+      if (heard(alts, target)) { if (Guard.active) Guard.markEnglish(Guard.cur); finish(true); }
     };
     Ear.listeners.add(fn);
     const iv = setInterval(() => {
       if (tok !== Flow.token) { cleanup(); reject(new Cancelled()); return; }
       if (Flow.paused) { if (!pauseStart) pauseStart = Date.now(); return; }
       if (pauseStart) { pausedFor += Date.now() - pauseStart; pauseStart = 0; }
-      if (Flow.manualCorrect) return finish(true);
+      if (Flow.manualCorrect) { if (Guard.active) Guard.markEnglish(Guard.cur); return finish(true); }
       if (Flow.skip) return finish(false);
       const el = Date.now() - t0 - pausedFor;
       $('lbTimer').style.width = Math.min(100, (el / ms) * 100) + '%';
@@ -386,8 +429,17 @@ function playersList() { const p = state.players.filter((x) => x && x.trim()); r
 function renderChips(turn = -1) {
   $('playerChips').innerHTML = L.players.map((p, i) =>
     `<div class="chip ${i === turn ? 'turn' : ''}">👧 ${esc(p)} <b>${L.scores[i]}</b></div>`).join('');
+  updateTeamScore();
 }
 function addPlayerPoints(i, n) { L.scores[i] += n; renderChips(L.turn); }
+let lastTeam = 0;
+function updateTeamScore() {
+  if (!L) return;
+  const total = L.scores.reduce((a, b) => a + b, 0) + L.english;
+  $('teamTotal').textContent = total;
+  if (total !== lastTeam) { const t = $('teamScore'); t.classList.remove('bump'); void t.offsetWidth; t.classList.add('bump'); }
+  lastTeam = total;
+}
 
 function guardOn() {
   $('englishMeter').classList.remove('hidden');
@@ -402,7 +454,7 @@ function guardOn() {
       L.minutes++;
       if (ok) {
         L.goodMinutes++; L.english += MINUTE_POINTS;
-        $('emPoints').textContent = L.english;
+        $('emPoints').textContent = L.english; updateTeamScore();
         popText(`⏱ +${MINUTE_POINTS} דקה של אנגלית!`);
       } else {
         popText(rec.hebrew ? '⏱ הדקה לא נספרה — נשמעה עברית' : '⏱ הדקה לא נספרה — לא שמעתי אנגלית', true);
@@ -450,13 +502,16 @@ async function runLesson(idx) {
   $('lessonTitle').innerHTML = `<span dir="ltr">Lesson ${idx + 1}: ${esc(lesson.title)}</span> · ${esc(lesson.he)}`;
   $('charName').textContent = cn; $('sceneName').textContent = cn;
   $('emPoints').textContent = '0';
-  $('englishMeter').classList.add('hidden');
   $('endOverlay').classList.add('hidden');
-  hideCard(); renderChips();
+  $('minuteBar').style.width = '0';
+  $('minuteState').className = 'minute-state';
+  $('minuteState').textContent = '⚪ הספירה תתחיל בקרוב…';
+  lastTeam = 0; hideCard(); renderChips();
   const micOk = Ear.init() && (await Mic.init());
   if (micOk) Ear.on();
   L.mic = micOk && !Ear.blocked;
   if (state.settings.guardInTeach && L.mic) guardOn();
+  if (!L.mic) { $('minuteState').className = 'minute-state bad'; $('minuteState').textContent = '🎤 המיקרופון לא פעיל — הדקות לא נספרות'; }
 
   try {
     const names = L.players.map(sayName).filter(Boolean);
@@ -703,7 +758,18 @@ function loop() {
   if (Guard.active && Guard.cur && $('minuteBar')) {
     $('minuteBar').style.width = Math.min(100, (Guard.cur.elapsed / MINUTE_MS) * 100) + '%';
   }
+  // מצב זיהוי הדיבור + "החייאה" אם הזיהוי נתקע
+  const now = Date.now();
+  if (now - (loop.lastSt || 0) > 400) {
+    loop.lastSt = now;
+    const st = Ear.status(), el = $('srStatus');
+    if (el) { el.className = 'sr-status ' + st.cls; el.textContent = st.text; }
+    if (Ear.wanted && Ear.running && !muted && now - Guard.lastVoice < 1500 &&
+        now - Math.max(Ear.lastResult, Ear.startedAt) > 12000) { Ear.startedAt = now; Ear.kick(); }
+  }
   if (micTestOn) {
+    const st = Ear.status();
+    if (st.cls === 'bad' && $('mtVerdict').dataset.err !== st.text) { $('mtVerdict').dataset.err = st.text; $('mtVerdict').innerHTML = `<span style="color:var(--red)">${st.text}</span>`; }
     $('mtLevel').style.width = pct + '%';
     $('mtThresh').style.left = Math.min(100, (Mic.threshold() / 0.15) * 100) + '%';
   }
