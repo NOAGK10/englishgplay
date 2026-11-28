@@ -122,7 +122,7 @@ const Mic = {
   async init() {
     if (this.ok) return true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = this.ctx.createMediaStreamSource(stream);
       this.analyser = this.ctx.createAnalyser();
@@ -149,18 +149,22 @@ const Mic = {
 
 /* ================= זיהוי דיבור (באנגלית) ================= */
 const Ear = {
-  rec: null, supported: false, wanted: false, running: false, blocked: false,
+  rec: null, supported: false, wanted: false, running: false, blocked: false, hushed: false,
   listeners: new Set(), finalHandlers: new Set(), ignoreUntil: 0,
-  lastError: '', lastResult: 0, startedAt: 0, netFails: 0,
+  lastError: '', lastResult: 0, startedAt: 0, netFails: 0, quickEnds: 0, timer: 0,
   init() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return false;
-    if (this.rec) return true;
-    const r = new SR();
-    r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 4;
-    r.onstart = () => { this.running = true; this.startedAt = Date.now(); };
+    this.SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    this.supported = !!this.SR;
+    return this.supported;
+  },
+  // בכל הפעלה יוצרים "מזהה" חדש לגמרי — סשן ארוך אחד של Chrome הולך ונחלש עם הזמן
+  _make() {
+    const r = new this.SR();
+    r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 5;
+    r.onstart = () => { if (r !== this.rec) return; this.running = true; this.startedAt = Date.now(); };
     r.onresult = (e) => {
-      this.lastResult = Date.now(); this.lastError = ''; this.netFails = 0;
+      if (r !== this.rec) return;
+      this.lastResult = Date.now(); this.lastError = ''; this.netFails = 0; this.quickEnds = 0;
       if (Date.now() < this.ignoreUntil) return;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
@@ -170,29 +174,46 @@ const Ear = {
       }
     };
     r.onerror = (e) => {
+      if (r !== this.rec) return;
       if (e.error === 'no-speech' || e.error === 'aborted') return;
       this.lastError = e.error;
       if (e.error === 'network') this.netFails++;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.blocked = true; this.wanted = false; }
     };
     r.onend = () => {
-      this.running = false;
-      // הפעלה מחדש מהירה, כדי לא לפספס מילים. אם יש בעיית רשת — מחכים קצת יותר.
-      if (this.wanted) setTimeout(() => this._start(), this.lastError === 'network' ? 1500 : 30);
+      if (r !== this.rec) return;
+      this.running = false; this.rec = null;
+      // אם הסשן נגמר מהר מאוד שוב ושוב — מאטים קצת, כדי ש-Chrome לא "יחסום" אותנו
+      if (Date.now() - this.startedAt < 1500) this.quickEnds++; else this.quickEnds = 0;
+      const wait = this.lastError === 'network' ? 2000 : Math.min(3000, 60 * Math.pow(2, this.quickEnds));
+      this._schedule(wait);
     };
-    this.rec = r; this.supported = true;
-    return true;
+    return r;
   },
-  _start() { if (!this.rec || this.running || !this.wanted) return; try { this.rec.start(); } catch (e) {} },
-  on() { this.wanted = true; this._start(); },
-  off() { this.wanted = false; if (this.rec) try { this.rec.abort(); } catch (e) {} },
+  _schedule(ms) { clearTimeout(this.timer); this.timer = setTimeout(() => this._start(), ms); },
+  _start() {
+    if (!this.supported || this.rec || !this.wanted || this.hushed) return;
+    this.rec = this._make(); this.startedAt = Date.now();
+    try { this.rec.start(); } catch (e) { this.rec = null; this._schedule(500); }
+  },
+  _stop() {
+    clearTimeout(this.timer);
+    const r = this.rec; this.rec = null; this.running = false;
+    if (r) try { r.abort(); } catch (e) {}
+  },
+  on() { this.wanted = true; this.hushed = false; this._start(); },
+  off() { this.wanted = false; this._stop(); },
+  // בזמן שהדמות מדברת — מכבים, ומיד אחרי — מתחילים סשן נקי
+  hush() { this.hushed = true; this._stop(); },
+  resume() { this.hushed = false; if (this.wanted) this._start(); },
   // אם הזיהוי "נתקע" (יש קול בחדר ואין תוצאות זמן רב) — מתחילים אותו מחדש
-  kick() { if (this.rec && this.running) try { this.rec.abort(); } catch (e) {} },
+  kick() { if (this.rec) { this._stop(); this._schedule(50); } },
   status() {
     if (!this.supported) return { cls: 'bad', text: '❌ הדפדפן לא תומך בזיהוי דיבור — פתחי ב-Chrome' };
     if (this.blocked) return { cls: 'bad', text: '❌ אין הרשאה למיקרופון' };
     if (this.lastError === 'network' && this.netFails >= 2) return { cls: 'bad', text: '❌ אין חיבור לזיהוי הדיבור של Google (אולי הסינון חוסם)' };
     if (this.lastError === 'audio-capture') return { cls: 'bad', text: '❌ לא נמצא מיקרופון' };
+    if (this.hushed) return { cls: '', text: '🗣️ טורי מדברת…' };
     if (!this.wanted) return { cls: '', text: '🎤 המיקרופון כבוי' };
     if (Date.now() - this.lastResult < 4000) return { cls: 'ok', text: '🟢 שומעת אתכן' };
     return { cls: 'ok', text: '🎤 מקשיבה…' };
@@ -306,7 +327,7 @@ const Guard = {
     const th = Mic.threshold();
     const now = Date.now();
     const dt = Math.min(now - this.lastTick, 1000); this.lastTick = now;
-    if (lvl < th) Mic.floor = Mic.floor * 0.98 + Math.max(lvl, 0.002) * 0.02;
+    if (lvl < th) Mic.floor = Math.min(0.03, Mic.floor * 0.98 + Math.max(lvl, 0.002) * 0.02);
     if (!this.active) { this.speechStart = 0; this.voiced = 0; return lvl; }
     if (!paused) {
       this.cur.elapsed += dt;
@@ -364,12 +385,14 @@ async function say(tok, en, he, { heSpeak = true } = {}) {
   setBubble(en, he);
   Flow.speaking = true;
   Ear.ignoreUntil = Date.now() + 60000;
+  Ear.hush();
   setTalking(true);
   await Voice.speak(en, 'en-US');
   if (!Flow.skip && heSpeak && he && state.settings.speakHebrew) { alive(tok); await Voice.speak(he, 'he-IL'); }
   setTalking(false);
   Flow.speaking = false;
-  Ear.ignoreUntil = Date.now() + 700;
+  Ear.ignoreUntil = Date.now() + 250;
+  Ear.resume();
   alive(tok);
   await sleep(250);
 }
